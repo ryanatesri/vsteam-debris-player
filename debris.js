@@ -1,8 +1,8 @@
 // Debris detection and human review. A computer-vision model proposes candidates in drone video frames;
 // they are saved to the Drone Debris Detections layer as Pending. A reviewer confirms or rejects each one;
 // a confirmed candidate becomes a feature in the Debris Assessments layer (the Assess tab of the EDM app).
-import { loadDetector, detect, MODELS } from './detector.js?v=20261211vs1'
-import { pixelToGround, whyNoGround, metersBetween } from './geo.js?v=20261211vs1'
+import { loadDetector, detect, MODELS } from './detector.js?v=20261211vs2'
+import { pixelToGround, whyNoGround, metersBetween } from './geo.js?v=20261211vs2'
 
 const DEBRIS_TYPES = ['Chemical Biological Radiological Nuclear', 'Construction and Demolition', 'Electronics', 'Hazardous Limbs Trees Stumps', 'Hazardous Waste', 'Household Hazardous Waste', 'Infectious', 'Mixed', 'Other', 'Personal Property Household Items', 'Putrescent', 'Soil Mud Sand', 'Vegetative', 'Vehicles and Vessels', 'White Goods']
 const TYPE_RULES = [

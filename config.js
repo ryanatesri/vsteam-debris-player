@@ -31,7 +31,7 @@ window.PLAYER_CONFIG = {
   debrisReview: true,
   agolPortalUrl: 'https://snocoplanning.maps.arcgis.com',
   // OAuth client ID registered in that ArcGIS Online organization (redirect URI = oauth-callback.html).
-  agolAppId: 'rr8o3WlElpicWdr1',
+  agolAppId: '9J8nLHpNL6NDBqmL',
   // Review queue of computer-vision candidates (Drone Debris Detections).
   detectionsLayerUrl: 'https://services6.arcgis.com/wYBZOirwtHa54pP0/arcgis/rest/services/DroneDebrisDetections/FeatureServer/0',
   // Where confirmed debris goes: the Debris Assessments layer behind the Assess tab.
