@@ -1,8 +1,8 @@
 // Debris detection and human review. A computer-vision model proposes candidates in drone video frames;
 // they are saved to the Drone Debris Detections layer as Pending. A reviewer confirms or rejects each one;
 // a confirmed candidate becomes a feature in the Debris Assessments layer (the Assess tab of the EDM app).
-import { loadDetector, detect, MODELS } from './detector.js?v=20261211vs2'
-import { pixelToGround, whyNoGround, metersBetween } from './geo.js?v=20261211vs2'
+import { loadDetector, detect, MODELS } from './detector.js?v=20261211vs3'
+import { pixelToGround, whyNoGround, metersBetween } from './geo.js?v=20261211vs3'
 
 const DEBRIS_TYPES = ['Chemical Biological Radiological Nuclear', 'Construction and Demolition', 'Electronics', 'Hazardous Limbs Trees Stumps', 'Hazardous Waste', 'Household Hazardous Waste', 'Infectious', 'Mixed', 'Other', 'Personal Property Household Items', 'Putrescent', 'Soil Mud Sand', 'Vegetative', 'Vehicles and Vessels', 'White Goods']
 const TYPE_RULES = [
@@ -88,6 +88,38 @@ export function createDebris (ctx) {
     })])
   }
 
+  // ArcGIS Online occasionally answers a layer request with a 502/503/504 gateway error. A failed load() is final
+  // for that layer object, so each retry builds a new FeatureLayer. Permission and missing-layer errors fail at once.
+  async function loadLayer (props, attempts = 3) {
+    for (let i = 1; ; i++) {
+      const layer = new FeatureLayer(props)
+      try {
+        await layer.load()
+        return layer
+      } catch (e) {
+        const status = e?.details?.httpStatus ?? e?.details?.raw?.status ?? +(/status:\s*(\d{3})/.exec(e?.message ?? '')?.[1] ?? 0)
+        const transient = status >= 500 || /timeout|timed out|failed to fetch|network/i.test(e?.message ?? '')
+        if (!transient || i >= attempts) throw e
+        await new Promise((resolve) => setTimeout(resolve, 1500 * i))
+      }
+    }
+  }
+
+  async function loadAssessments () {
+    if (assessmentsLayer || !cfg.assessmentsLayerUrl) return assessmentsLayer
+    try {
+      const layer = await loadLayer({ url: cfg.assessmentsLayerUrl, title: 'Debris assessments', outFields: ['*'] })
+      layer.popupTemplate = layer.createPopupTemplate()
+      const domain = layer.fields.find((f) => f.name === 'type')?.domain
+      if (domain?.codedValues?.length) debrisTypes = domain.codedValues.map((c) => c.code)
+      mapEl.map.add(layer)
+      assessmentsLayer = layer
+    } catch (e) {
+      setStatus(`The Debris Assessments layer could not be loaded (${e?.message ?? e}). ArcGIS Online may be busy; it will be tried again when you confirm debris.`, 'error')
+    }
+    return assessmentsLayer
+  }
+
   async function onSignedIn (cred) {
     credential = cred
     // Hosted feature services live on services*.arcgis.com, not on the org's portal host. Their token is a copy of the
@@ -96,9 +128,8 @@ export function createDebris (ctx) {
     const registerServers = () => { for (const server of servers) esriId.registerToken({ server, token: cred.token, expires: cred.expires, userId: cred.userId, ssl: true }) }
     registerServers()
     cred.on?.('token-change', registerServers)
-    detectionsLayer = new FeatureLayer({ url: cfg.detectionsLayerUrl, title: 'Debris detections (review)', outFields: ['*'], popupEnabled: false })
     try {
-      await detectionsLayer.load()
+      detectionsLayer = await loadLayer({ url: cfg.detectionsLayerUrl, title: 'Debris detections (review)', outFields: ['*'], popupEnabled: false })
     } catch (e) {
       detectionsLayer = null
       throw new Error(`Signed in as ${cred.userId}, but the Drone Debris Detections layer could not be opened (${e?.message ?? e}). Ask the owner to share it with you.`)
@@ -106,19 +137,7 @@ export function createDebris (ctx) {
     ui.signinRow.hidden = true
     ui.user.textContent = `Signed in to ArcGIS Online as ${cred.userId}`
     ui.user.hidden = false
-    if (cfg.assessmentsLayerUrl) {
-      assessmentsLayer = new FeatureLayer({ url: cfg.assessmentsLayerUrl, title: 'Debris assessments', outFields: ['*'] })
-      try {
-        await assessmentsLayer.load()
-        assessmentsLayer.popupTemplate = assessmentsLayer.createPopupTemplate()
-        const domain = assessmentsLayer.fields.find((f) => f.name === 'type')?.domain
-        if (domain?.codedValues?.length) debrisTypes = domain.codedValues.map((c) => c.code)
-        mapEl.map.add(assessmentsLayer)
-      } catch (e) {
-        setStatus(`The Debris Assessments layer could not be loaded: ${e?.message ?? e}`, 'error')
-        assessmentsLayer = null
-      }
-    }
+    await loadAssessments()
     mapEl.map.add(detectionsLayer)
     detectionsView = await mapEl.view.whenLayerView(detectionsLayer)
     ui.detect.disabled = false
@@ -500,7 +519,7 @@ export function createDebris (ctx) {
         el('label', {}, 'Est. volume (CY)', el('input', { name: 'estvolume', type: 'number', min: 0, step: 0.5, placeholder: 'optional' }))),
       el('label', {}, 'Notes', el('textarea', { name: 'notes', rows: 2, placeholder: 'optional' })),
       el('div', { className: 'card-actions' },
-        el('button', { type: 'submit', className: 'btn confirm', textContent: assessmentsLayer ? 'Add to debris assessments' : 'Confirm' }),
+        el('button', { type: 'submit', className: 'btn confirm', textContent: cfg.assessmentsLayerUrl ? 'Add to debris assessments' : 'Confirm' }),
         el('button', { type: 'button', className: 'btn', textContent: 'Cancel', onclick: (e) => { e.stopPropagation(); form.remove() } })))
     form.onclick = (e) => e.stopPropagation()
     form.onsubmit = async (e) => {
@@ -533,6 +552,9 @@ export function createDebris (ctx) {
     const lon = f.geometry.x
     const lat = f.geometry.y
     let assessmentGuid = createdAssessments.get(oid) ?? null
+    if (cfg.assessmentsLayerUrl && !(await loadAssessments())) {
+      throw new Error('The Debris Assessments layer is still unavailable, so the debris was not added. Try again in a moment.')
+    }
     if (assessmentsLayer && !createdAssessments.has(oid)) {
       const address = await reverseGeocode(lon, lat).catch(() => null)
       const description = [
